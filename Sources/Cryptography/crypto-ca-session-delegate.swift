@@ -1,5 +1,6 @@
 import Errors
 import Foundation
+import os
 import Security
 import Milieu
 
@@ -857,6 +858,7 @@ public enum CryptographicCATrustedURLSession {
     }
 
     /// Convenience: run a request and preserve private-CA trust diagnostics alongside the underlying transport failure.
+    /// Every call is reported to the observer installed with `observe(_:)`.
     public static func data(
         for request: URLRequest,
         caCertificatePathSymbol: String,
@@ -865,14 +867,90 @@ public enum CryptographicCATrustedURLSession {
         policyMode: CryptographicCASessionDelegate.PolicyMode = .strictServerAuth,
         configuration: URLSessionConfiguration = .ephemeral
     ) async throws -> (Data, URLResponse) {
-        try await withSession(
-            caCertificatePathSymbol: caCertificatePathSymbol,
-            allowedHost: allowedHost,
-            anchorOnly: anchorOnly,
-            policyMode: policyMode,
-            configuration: configuration
-        ) { session in
-            try await session.data(for: request)
+        let started = ContinuousClock.now
+
+        do {
+            let result = try await withSession(
+                caCertificatePathSymbol: caCertificatePathSymbol,
+                allowedHost: allowedHost,
+                anchorOnly: anchorOnly,
+                policyMode: policyMode,
+                configuration: configuration
+            ) { session in
+                try await session.data(for: request)
+            }
+
+            report(
+                request,
+                status: (result.1 as? HTTPURLResponse)?.statusCode,
+                failure: nil,
+                started: started
+            )
+
+            return result
+        } catch {
+            report(
+                request,
+                status: nil,
+                failure: error.localizedDescription,
+                started: started
+            )
+
+            throw error
         }
+    }
+
+    /// One outbound call made through `data(for:…)`. The URL keeps scheme, host,
+    /// port and path; query and fragment are dropped (they may carry tokens).
+    public struct Call: Sendable, Hashable {
+        public let method: String
+        public let url: String
+        public let host: String
+        public let status: Int?
+        public let failure: String?
+        public let duration: Duration
+    }
+
+    /// Installs a process-wide observer for outbound calls (nil removes it).
+    public static func observe(
+        _ observer: (@Sendable (Call) -> Void)?
+    ) {
+        observerStorage.withLock {
+            $0 = observer
+        }
+    }
+
+    private static let observerStorage = OSAllocatedUnfairLock<(@Sendable (Call) -> Void)?>(
+        initialState: nil
+    )
+
+    private static func report(
+        _ request: URLRequest,
+        status: Int?,
+        failure: String?,
+        started: ContinuousClock.Instant
+    ) {
+        guard let observer = observerStorage.withLock({ $0 }) else {
+            return
+        }
+
+        var components = request.url.flatMap {
+            URLComponents(url: $0, resolvingAgainstBaseURL: false)
+        }
+        components?.query = nil
+        components?.fragment = nil
+        components?.user = nil
+        components?.password = nil
+
+        observer(
+            Call(
+                method: request.httpMethod ?? "GET",
+                url: components?.string ?? "-",
+                host: request.url?.host ?? "-",
+                status: status,
+                failure: failure,
+                duration: ContinuousClock.now - started
+            )
+        )
     }
 }
