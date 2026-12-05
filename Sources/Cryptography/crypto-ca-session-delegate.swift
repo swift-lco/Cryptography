@@ -916,11 +916,19 @@ public enum CryptographicCATrustedURLSession {
         _ observer: (@Sendable (Call) -> Void)?
     ) {
         observerStorage.withLock {
-            $0 = observer
+            $0 = observer.map(Observer.init(call:))
         }
     }
 
-    private static let observerStorage = OSAllocatedUnfairLock<(@Sendable (Call) -> Void)?>(
+    /// The observer inside a struct: a bare function value in the lock's
+    /// generic state is reabstracted on every `withLock` (inout writeback),
+    /// gaining two thunks per call until the stack runs out (2026-12-05,
+    /// SIGBUS after ~2,000 calls).
+    private struct Observer: Sendable {
+        let call: @Sendable (Call) -> Void
+    }
+
+    private static let observerStorage = OSAllocatedUnfairLock<Observer?>(
         initialState: nil
     )
 
@@ -930,7 +938,7 @@ public enum CryptographicCATrustedURLSession {
         failure: String?,
         started: ContinuousClock.Instant
     ) {
-        guard let observer = observerStorage.withLock({ $0 }) else {
+        guard let observer = observerStorage.withLock({ $0 })?.call else {
             return
         }
 
