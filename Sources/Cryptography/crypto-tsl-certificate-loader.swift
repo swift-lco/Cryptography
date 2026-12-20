@@ -19,8 +19,10 @@ public enum CryptographicTLSCertificateLoader {
         }
     }
 
-    /// Load an X.509 certificate from a PEM or DER file on disk.
-    public static func loadCertificate(at path: String) throws -> SecCertificate {
+    /// Every certificate in a file: a PEM file with one or more, or a single one as DER.
+    ///
+    /// A file of trusted roots holds two while one takes over from the other.
+    public static func loadCertificates(at path: String) throws -> [SecCertificate] {
         let url = URL(fileURLWithPath: path)
         let data: Data
         do {
@@ -28,37 +30,38 @@ public enum CryptographicTLSCertificateLoader {
         } catch {
             throw Error.failedToReadFile(path)
         }
-        return try loadCertificate(from: data)
+        return try loadCertificates(from: data)
     }
 
-    /// Load an X.509 certificate from raw data (PEM or DER).
-    public static func loadCertificate(from data: Data) throws -> SecCertificate {
-        if let s = String(data: data, encoding: .utf8),
-           s.contains("-----BEGIN CERTIFICATE-----") {
-            return try loadPEMCertificate(from: s)
+    /// Every certificate in `data`. One that can't be read fails them all: leaving it out would
+    /// only show up later, as a server that isn't trusted.
+    public static func loadCertificates(from data: Data) throws -> [SecCertificate] {
+        let begin = "-----BEGIN CERTIFICATE-----"
+        let end = "-----END CERTIFICATE-----"
+        guard let text = String(data: data, encoding: .utf8), text.contains(begin) else {
+            guard let certificate = SecCertificateCreateWithData(nil, data as CFData) else {
+                throw Error.failedToCreateCertificate("SecCertificateCreateWithData returned nil (DER)")
+            }
+            return [certificate]
         }
 
-        // Otherwise assume DER
-        guard let cert = SecCertificateCreateWithData(nil, data as CFData) else {
-            throw Error.failedToCreateCertificate("SecCertificateCreateWithData returned nil (DER)")
+        var certificates: [SecCertificate] = []
+        var rest = text[...]
+        while let start = rest.range(of: begin) {
+            let position = certificates.count + 1
+            guard let stop = rest.range(of: end, range: start.upperBound..<rest.endIndex) else {
+                throw Error.failedToParsePEM("certificate \(position) has no end")
+            }
+            let body = rest[start.upperBound..<stop.lowerBound].filter { !$0.isWhitespace }
+            guard let der = Data(base64Encoded: String(body)) else {
+                throw Error.failedToParsePEM("certificate \(position) could not be base64 decoded")
+            }
+            guard let certificate = SecCertificateCreateWithData(nil, der as CFData) else {
+                throw Error.failedToCreateCertificate("SecCertificateCreateWithData returned nil (PEM, certificate \(position))")
+            }
+            certificates.append(certificate)
+            rest = rest[stop.upperBound...]
         }
-        return cert
-    }
-
-    /// Load from a PEM string that may contain one or more CERTIFICATE blocks.
-    private static func loadPEMCertificate(from pem: String) throws -> SecCertificate {
-        // If there are multiple blocks, take the first BEGIN/END CERTIFICATE region.
-        guard let der = CryptographicKeyOperation.pemBody(
-            pem,
-            begin: "-----BEGIN CERTIFICATE-----",
-            end: "-----END CERTIFICATE-----"
-        ) else {
-            throw Error.failedToParsePEM("PEM body could not be base64 decoded")
-        }
-
-        guard let cert = SecCertificateCreateWithData(nil, der as CFData) else {
-            throw Error.failedToCreateCertificate("SecCertificateCreateWithData returned nil (PEM)")
-        }
-        return cert
+        return certificates
     }
 }

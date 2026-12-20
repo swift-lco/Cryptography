@@ -559,20 +559,21 @@ public final class CryptographicCASessionDelegate: NSObject, URLSessionTaskDeleg
         case basicX509          // ignore EKU, just validate chain against CA
     }
 
-    private let caCertificate: SecCertificate
+    /// Every root that is trusted: two while one takes over from the other.
+    private let caCertificates: [SecCertificate]
     private let allowedHost: String?
     private let anchorOnly: Bool
     private let trustState: CryptographicCATrustState
     private let policyMode: PolicyMode
 
     public init(
-        caCertificate: SecCertificate,
+        caCertificates: [SecCertificate],
         allowedHost: String? = nil,
         anchorOnly: Bool = true,
         trustState: CryptographicCATrustState,
         policyMode: PolicyMode = .strictServerAuth
     ) {
-        self.caCertificate = caCertificate
+        self.caCertificates = caCertificates
         self.allowedHost = allowedHost
         self.anchorOnly = anchorOnly
         self.trustState = trustState
@@ -654,7 +655,7 @@ public final class CryptographicCASessionDelegate: NSObject, URLSessionTaskDeleg
 
         SecTrustSetAnchorCertificates(
             trust,
-            [caCertificate] as CFArray
+            caCertificates as CFArray
         )
         SecTrustSetAnchorCertificatesOnly(
             trust,
@@ -722,7 +723,7 @@ public enum CryptographicCATrustedURLSession {
     }
 
     public static func create(
-        caCertificate: SecCertificate,
+        caCertificates: [SecCertificate],
         allowedHost: String? = nil,
         anchorOnly: Bool = true,
         policyMode: CryptographicCASessionDelegate.PolicyMode = .strictServerAuth,
@@ -730,7 +731,7 @@ public enum CryptographicCATrustedURLSession {
     ) -> (URLSession, CryptographicCATrustState) {
         let state = CryptographicCATrustState()
         let delegate = CryptographicCASessionDelegate(
-            caCertificate: caCertificate,
+            caCertificates: caCertificates,
             allowedHost: allowedHost,
             anchorOnly: anchorOnly,
             trustState: state,
@@ -748,9 +749,9 @@ public enum CryptographicCATrustedURLSession {
         configuration: URLSessionConfiguration = .ephemeral
     ) throws -> (URLSession, CryptographicCATrustState) {
         let caPath = try EnvironmentExtractor.value(.symbol(caCertificatePathSymbol))
-        let caCert = try CryptographicTLSCertificateLoader.loadCertificate(at: caPath)
+        let caCertificates = try CryptographicTLSCertificateLoader.loadCertificates(at: caPath)
         return create(
-            caCertificate: caCert,
+            caCertificates: caCertificates,
             allowedHost: allowedHost,
             anchorOnly: anchorOnly,
             policyMode: policyMode,
@@ -777,13 +778,13 @@ public enum CryptographicCATrustedURLSession {
         let caPath = try EnvironmentExtractor.value(
             .symbol(caCertificatePathSymbol)
         )
-        let caCertificate =
+        let caCertificates =
             try CryptographicTLSCertificateLoader
-                .loadCertificate(at: caPath)
+                .loadCertificates(at: caPath)
 
         let state = CryptographicCATrustState()
         let delegate = CryptographicCASessionDelegate(
-            caCertificate: caCertificate,
+            caCertificates: caCertificates,
             allowedHost: allowedHost,
             anchorOnly: anchorOnly,
             trustState: state,
