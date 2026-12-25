@@ -3,16 +3,12 @@ import TestFlows
 @main
 enum CryptographyTestsMain {
     static func main() async {
-        await TestFlowCLI.run(
-            suite: CryptographyFlowSuite.self
-        )
+        await TestFlowCLI.run(CryptographyFlowSuite.suite)
     }
 }
 
-enum CryptographyFlowSuite: TestFlowRegistry {
-    static let title = "Cryptography flow tests"
-
-    static let flows: [TestFlow] = [
+enum CryptographyFlowSuite {
+    static let suite = TestSuite("cryptography", title: "Cryptography flow tests", tests: [
         trustedRootsFlow,
-    ]
+    ])
 }

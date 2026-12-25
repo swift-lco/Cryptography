@@ -81,8 +81,8 @@ private struct Side {
 }
 
 extension CryptographyFlowSuite {
-    static var trustedRootsFlow: TestFlow {
-        TestFlow("trusted-roots", tags: ["tls", "ca"]) {
+    static var trustedRootsFlow: Test {
+        Test("trusted-roots", tags: ["tls", "ca"]) {
             Step("servers under the old and the new root are trusted as their roots are in the file") {
                 let folder = FileManager.default.temporaryDirectory.appendingPathComponent("t_cryptography-\(UUID().uuidString)", isDirectory: true)
                 defer { try? FileSystem.default.remove(folder) }
